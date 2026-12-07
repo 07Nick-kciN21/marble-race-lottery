@@ -217,26 +217,22 @@
     function funnel(y0) {
       const g = Math.max(8 * r + 10, 90);
       const h = 240;
-      seg(0, y0, W / 2 - g / 2, y0 + h);
-      seg(W, y0, W / 2 + g / 2, y0 + h);
+      seg(0, y0, W / 2 - g / 2, y0 + h, { oneSided: true });
+      seg(W, y0, W / 2 + g / 2, y0 + h, { oneSided: true });
       peg(W / 2 + (rng() - 0.5) * 10, y0 + h + 50, 8);
       return y0 + h + 90;
     }
 
-    // 最底部的漏斗：固定在中央放一個旋轉風車
+    // 最底部的漏斗：固定放一個大型旋轉風車，轉軸在出口上方，
+    // 葉片會穿過漏斗壁並掃過出口，增加通過難度
     function finalFunnel(y0) {
       const g = Math.max(8 * r + 10, 90);
       const h = 260;
-      seg(0, y0, W / 2 - g / 2, y0 + h);
-      seg(W, y0, W / 2 + g / 2, y0 + h);
-      const cx = W / 2, cy = y0 + 115;
-      // 風車掃過的圓與漏斗壁之間至少留一條球道
-      const ax = W / 2 - g / 2, ay = h;
-      const wallDist = Math.abs(cx * ay - (cy - y0) * ax) / Math.hypot(ax, ay);
-      const L = Math.max(40, Math.min(100, wallDist - (2 * r + 16)));
-      addSpinner(cx, cy, L);
-      peg(W / 2 + (rng() - 0.5) * 10, y0 + h + 50, 8);
-      return y0 + h + 90;
+      seg(0, y0, W / 2 - g / 2, y0 + h, { oneSided: true });
+      seg(W, y0, W / 2 + g / 2, y0 + h, { oneSided: true });
+      const L = 120 + rng() * 50;
+      addSpinner(W / 2, y0 + h - 45, L);
+      return y0 + h + Math.max(90, L - 20);
     }
 
     const builders = { pegs: pegField, zigzag, spinner: spinnerField, bumper: bumperField, funnel, finalFunnel, ledges };
@@ -479,6 +475,23 @@
 
         for (const s of b.segs) {
           if (s.gate && this.gateOpen) continue;
+          // 單向牆（漏斗壁）：球若被擠到牆下方，推回上方
+          if (s.oneSided) {
+            const u = (m.x - s.x1) / (s.x2 - s.x1);
+            if (u > 0 && u < 1) {
+              const ly = s.y1 + (s.y2 - s.y1) * u;
+              if (m.y > ly && m.y - ly < r + s.t + 12) {
+                const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
+                let nx = dy / len, ny = -dx / len;
+                if (ny > 0) { nx = -nx; ny = -ny; }
+                closest(m.x, m.y, s.x1, s.y1, s.x2, s.y2);
+                m.x = qx + nx * (r + s.t); m.y = qy + ny * (r + s.t);
+                const vn = m.vx * nx + m.vy * ny;
+                if (vn < 0) { m.vx -= 1.5 * vn * nx; m.vy -= 1.5 * vn * ny; }
+                continue;
+              }
+            }
+          }
           closest(m.x, m.y, s.x1, s.y1, s.x2, s.y2);
           const dx = m.x - qx, dy = m.y - qy, min = r + s.t;
           const d2 = dx * dx + dy * dy;
