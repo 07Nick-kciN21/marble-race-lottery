@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>彈珠賽跑抽籤 | Marble Race Lottery</title>
+  <meta name="description" content="輸入名單，讓彈珠賽跑決定中獎者。可重現、公平、免安裝的線上抽籤工具。">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%23f472b6'/><circle cx='36' cy='34' r='12' fill='white' opacity='.7'/></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="panel">
+      <header class="brand">
+        <h1>彈珠賽跑抽籤</h1>
+        <p>輸入名單，讓彈珠決定誰中獎</p>
+      </header>
+
+      <section class="card">
+        <label class="label" for="names">參賽名單 <span id="nameCount" class="badge">0</span></label>
+        <textarea id="names" rows="8" spellcheck="false" placeholder="每行輸入一個名字（最多 200 位）"></textarea>
+        <div class="row">
+          <button id="btnSample" class="ghost" type="button">範例名單</button>
+          <button id="btnClear" class="ghost" type="button">清空</button>
+          <button id="btnShare" class="ghost" type="button">複製分享連結</button>
+        </div>
+      </section>
+
+      <section class="card grid2">
+        <label class="label">中獎人數
+          <input id="winners" type="number" min="1" value="1">
+        </label>
+        <label class="label">判定方式
+          <select id="mode">
+            <option value="first">最先抵達者中獎</option>
+            <option value="last">最後抵達者中獎</option>
+          </select>
+        </label>
+        <label class="label span2">亂數種子（留空則自動產生）
+          <input id="seed" type="text" placeholder="例如 2026" autocomplete="off">
+        </label>
+      </section>
+
+      <div class="actions">
+        <button id="btnNewTrack" class="secondary" type="button">換一條賽道</button>
+        <button id="btnStart" class="primary" type="button">開始比賽</button>
+      </div>
+
+      <section class="card board">
+        <div class="board-head"><span>即時排名</span><span id="raceTime">0.00 s</span></div>
+        <ol id="leaderboard"></ol>
+      </section>
+
+      <footer class="foot">相同名單與種子會得到相同賽道與結果，可供事後驗證。</footer>
+    </aside>
+
+    <main class="stage">
+      <canvas id="canvas" aria-label="彈珠賽跑畫面"></canvas>
+      <div class="hud">
+        <div class="seg" id="speedGroup">
+          <button data-speed="0.5" type="button">0.5×</button>
+          <button data-speed="1" class="on" type="button">1×</button>
+          <button data-speed="2" type="button">2×</button>
+          <button data-speed="4" type="button">4×</button>
+        </div>
+        <button id="btnCam" class="chip" type="button">鏡頭：領先者</button>
+      </div>
+      <div id="seedInfo" class="seed-info"></div>
+      <div id="countdown" class="countdown hidden"></div>
+    </main>
+  </div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-box">
+      <h2 id="modalTitle">🎉 抽籤結果</h2>
+      <p id="modalSub" class="muted"></p>
+      <ol id="winnerList" class="winners"></ol>
+      <div class="row end">
+        <button id="btnCopy" class="ghost" type="button">複製結果</button>
+        <button id="btnRemove" class="ghost" type="button">移除中獎者</button>
+        <button id="btnClose" class="primary" type="button">繼續觀看</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confetti" aria-hidden="true"></div>
+  <div id="toast" class="toast"></div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
