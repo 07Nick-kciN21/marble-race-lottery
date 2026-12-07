@@ -53,7 +53,7 @@
   // ---------- 賽道產生 ----------
   const LABELS = {
     pegs: '釘板區', zigzag: '之字坡道', spinner: '旋轉風車',
-    bumper: '彈跳區', funnel: '漏斗', start: '起跑區', ledges: '壁架區'
+    bumper: '彈跳區', funnel: '漏斗', finalFunnel: '終點漏斗', start: '起跑區', ledges: '壁架區'
   };
   const MAX_BALLS = 600;
   const MIN_RADIUS = 2;
@@ -223,7 +223,23 @@
       return y0 + h + 90;
     }
 
-    const builders = { pegs: pegField, zigzag, spinner: spinnerField, bumper: bumperField, funnel, ledges };
+    // 最底部的漏斗：固定在中央放一個旋轉風車
+    function finalFunnel(y0) {
+      const g = Math.max(8 * r + 10, 90);
+      const h = 260;
+      seg(0, y0, W / 2 - g / 2, y0 + h);
+      seg(W, y0, W / 2 + g / 2, y0 + h);
+      const cx = W / 2, cy = y0 + 115;
+      // 風車掃過的圓與漏斗壁之間至少留一條球道
+      const ax = W / 2 - g / 2, ay = h;
+      const wallDist = Math.abs(cx * ay - (cy - y0) * ax) / Math.hypot(ax, ay);
+      const L = Math.max(40, Math.min(100, wallDist - (2 * r + 16)));
+      addSpinner(cx, cy, L);
+      peg(W / 2 + (rng() - 0.5) * 10, y0 + h + 50, 8);
+      return y0 + h + 90;
+    }
+
+    const builders = { pegs: pegField, zigzag, spinner: spinnerField, bumper: bumperField, funnel, finalFunnel, ledges };
     let y = gateY + 30;
     const add = (type) => {
       const y0 = y;
@@ -234,8 +250,8 @@
     add('pegs');
     const pool = shuffle(['zigzag', 'spinner', 'bumper', 'pegs', 'ledges', 'spinner', 'ledges'], rng)
       .slice(0, 4 + Math.floor(rng() * 2));
-    pool.forEach((t, i) => { add(t); if (i % 2 === 1) add('funnel'); });
-    if (sections[sections.length - 1].type !== 'funnel') add('funnel');
+    pool.forEach((t, i) => { add(t); if (i % 2 === 1 && i < pool.length - 1) add('funnel'); });
+    add('finalFunnel');
 
     const finishY = y + 50;
     spinners.forEach(updateSpinner);
