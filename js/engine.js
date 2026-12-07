@@ -56,6 +56,9 @@
     bumper: '彈跳區', funnel: '漏斗', start: '起跑區'
   };
   const MAX_BALLS = 600;
+  const MIN_RADIUS = 2;
+  const MAX_RADIUS = 14;
+  function autoRadius(n) { return n > 300 ? 2.3 : n > 150 ? 2.7 : n > 60 ? 3.3 : 4; }
 
   function buildTrack(rng, radius, count) {
     const W = WIDTH, r = radius;
@@ -281,7 +284,7 @@
   class Race {
     // entries: [{ name, count }]，count 為該參賽者的彈珠數（權重）
     // shuffleCount: 「隨機分布」次數，會改變起跑位置但仍可重現
-    constructor({ entries, names, seed, shuffleCount = 0 }) {
+    constructor({ entries, names, seed, shuffleCount = 0, radius = 0 }) {
       if (!entries) entries = names.map(name => ({ name, count: 1 }));
       this.seed = String(seed);
       this.shuffleCount = shuffleCount | 0;
@@ -296,8 +299,9 @@
       const balls = [];
       this.entries.forEach((e, idx) => { for (let k = 0; k < e.count; k++) balls.push(idx); });
       const n = balls.length;
-      // 彈珠尺寸（原版的 1/3）
-      this.radius = n > 300 ? 2.3 : n > 150 ? 2.7 : n > 60 ? 3.3 : 4;
+      // 彈珠尺寸：有指定就用指定值，否則依球數自動決定
+      this.autoRadius = autoRadius(n);
+      this.radius = radius > 0 ? Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, +radius)) : this.autoRadius;
       this.track = buildTrack(makeRng('track:' + this.seed), this.radius, n);
       this.buckets = buildBuckets(this.track);
       this.rng = makeRng('sim:' + this.seed);
@@ -499,7 +503,7 @@
     }
   }
 
-  const api = { Race, WIDTH, STEP, MAX_BALLS, randomSeed, makeRng };
+  const api = { Race, WIDTH, STEP, MAX_BALLS, MIN_RADIUS, MAX_RADIUS, autoRadius, randomSeed, makeRng };
   global.MarbleEngine = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

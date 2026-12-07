@@ -8,7 +8,7 @@
   const ctx = canvas.getContext('2d');
   const el = {
     names: $('names'), nameCount: $('nameCount'), winners: $('winners'), mode: $('mode'),
-    seed: $('seed'), btnStart: $('btnStart'), btnNewTrack: $('btnNewTrack'),
+    seed: $('seed'), size: $('size'), sizeVal: $('sizeVal'), btnSizeAuto: $('btnSizeAuto'), btnStart: $('btnStart'), btnNewTrack: $('btnNewTrack'),
     btnSample: $('btnSample'), btnShuffle: $('btnShuffle'), btnClear: $('btnClear'), btnShare: $('btnShare'),
     leaderboard: $('leaderboard'), raceTime: $('raceTime'), btnCam: $('btnCam'),
     countdown: $('countdown'), seedInfo: $('seedInfo'), modal: $('modal'),
@@ -26,6 +26,7 @@
   let race = null;
   let autoSeed = E.randomSeed();
   let shuffleCount = 0;
+  let sizeAuto = true;
   let speed = 1, camMode = 'leader', camY = 0, freeY = 0;
   let acc = 0, lastT = 0, boardT = 0, goUntil = 0;
   let result = null, rebuildTimer = 0, dpr = 1;
@@ -75,7 +76,7 @@
     let w = parseInt(el.winners.value, 10);
     if (!Number.isFinite(w) || w < 1) w = 1;
     w = Math.min(w, Math.max(1, entries.length - 1));
-    return { entries, winners: w, mode: el.mode.value, seed: el.seed.value.trim() || autoSeed };
+    return { entries, winners: w, mode: el.mode.value, seed: el.seed.value.trim() || autoSeed, radius: sizeAuto ? 0 : parseFloat(el.size.value) };
   }
   function updateCount(entries) {
     const balls = totalBalls(entries);
@@ -85,7 +86,8 @@
   function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
-        names: el.names.value, winners: el.winners.value, mode: el.mode.value, seed: el.seed.value
+        names: el.names.value, winners: el.winners.value, mode: el.mode.value, seed: el.seed.value,
+        size: sizeAuto ? 'auto' : el.size.value
       }));
     } catch (e) { /* 無法儲存時忽略 */ }
   }
@@ -97,6 +99,7 @@
       if (p.get('mode') === 'last') el.mode.value = 'last';
       if (p.has('seed')) el.seed.value = p.get('seed');
       shuffleCount = Math.max(0, parseInt(p.get('shuffle'), 10) || 0);
+      setSize(p.get('size'));
       return;
     }
     try {
@@ -106,10 +109,29 @@
         el.winners.value = s.winners || 1;
         el.mode.value = s.mode === 'last' ? 'last' : 'first';
         el.seed.value = s.seed || '';
+        setSize(s.size);
         return;
       }
     } catch (e) { /* ignore */ }
     el.names.value = SAMPLE.join('\n');
+  }
+
+  // ---------- 球的大小 ----------
+  function setSize(v) {
+    const n = parseFloat(v);
+    sizeAuto = !(n > 0);
+    if (!sizeAuto) el.size.value = Math.max(E.MIN_RADIUS, Math.min(E.MAX_RADIUS, n));
+    updateSizeUI();
+  }
+  function updateSizeUI() {
+    if (sizeAuto) {
+      const r = E.autoRadius(totalBalls(parseEntries()));
+      el.size.value = r;
+      el.sizeVal.textContent = `自動（${r}）`;
+    } else {
+      el.sizeVal.textContent = String(parseFloat(el.size.value));
+    }
+    el.btnSizeAuto.classList.toggle('on', sizeAuto);
   }
 
   // ---------- 建立 / 開始 ----------
@@ -125,9 +147,10 @@
       updateStartLabel();
       return false;
     }
-    race = new E.Race({ entries: s.entries, seed: s.seed, shuffleCount });
+    race = new E.Race({ entries: s.entries, seed: s.seed, shuffleCount, radius: s.radius });
     race.config = s;
-    el.seedInfo.textContent = `種子 ${s.seed}` + (shuffleCount ? ` ・ 分布 #${shuffleCount}` : '') +
+    updateSizeUI();
+    el.seedInfo.textContent = `種子 ${s.seed}` + (shuffleCount ? ` ・ 分布 #${shuffleCount}` : '') + ` ・ 球徑 ${race.radius}` +
       ` ・ ${s.entries.length} 人 ${race.marbles.length} 顆球 ・ 抽 ${s.winners} 位`;
     renderBoard();
     updateStartLabel();
@@ -563,6 +586,16 @@
   el.winners.addEventListener('input', scheduleRebuild);
   el.mode.addEventListener('change', scheduleRebuild);
   el.seed.addEventListener('input', () => { shuffleCount = 0; scheduleRebuild(); });
+  el.size.addEventListener('input', () => {
+    sizeAuto = false;
+    updateSizeUI();
+    if (race && (race.state === 'countdown' || race.state === 'running')) { save(); toast('新的球大小會在下一場生效'); return; }
+    save(); build();
+  });
+  el.btnSizeAuto.addEventListener('click', () => {
+    sizeAuto = true; updateSizeUI(); save();
+    if (!race || race.state === 'ready' || race.state === 'finished') build();
+  });
   el.btnStart.addEventListener('click', start);
   el.btnNewTrack.addEventListener('click', () => {
     if (el.seed.value.trim()) { el.seed.value = ''; save(); }
@@ -585,6 +618,7 @@
     url.searchParams.set('mode', s.mode);
     url.searchParams.set('seed', s.seed);
     if (shuffleCount) url.searchParams.set('shuffle', shuffleCount);
+    if (!sizeAuto) url.searchParams.set('size', el.size.value);
     copyText(url.toString());
   });
   el.btnCam.addEventListener('click', () => setCam(CAM_ORDER[(CAM_ORDER.indexOf(camMode) + 1) % CAM_ORDER.length]));

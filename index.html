@@ -36,6 +36,14 @@
             <option value="last">最後抵達者中獎</option>
           </select>
         </label>
+        <div class="label span2">
+          <div class="size-head">
+            <label for="size">球的大小</label>
+            <span><output id="sizeVal">自動</output>
+            <button id="btnSizeAuto" class="ghost mini" type="button">自動</button></span>
+          </div>
+          <input id="size" type="range" min="2" max="14" step="0.5" value="4">
+        </div>
         <label class="label span2">亂數種子（留空則自動產生）
           <input id="seed" type="text" placeholder="例如 2026" autocomplete="off">
         </label>

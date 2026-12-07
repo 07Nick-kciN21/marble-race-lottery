@@ -227,3 +227,9 @@ button.secondary { background: #233064; }
 .k-in { color: #fb923c; }
 .k-out { color: #38bdf8; }
 .cnt { color: var(--accent2); font-size: .75rem; margin-left: 4px; }
+
+.size-head { display: flex; justify-content: space-between; align-items: center; }
+#sizeVal { color: var(--accent2); font-variant-numeric: tabular-nums; margin-right: 6px; }
+button.mini { padding: 2px 8px; font-size: .75rem; }
+button.mini.on { border-color: var(--accent2); color: var(--accent2); }
+input[type="range"] { padding: 0; accent-color: var(--accent2); height: 22px; background: transparent; border: none; }
