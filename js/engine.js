@@ -53,7 +53,7 @@
   // ---------- 賽道產生 ----------
   const LABELS = {
     pegs: '釘板區', zigzag: '之字坡道', spinner: '旋轉風車',
-    bumper: '彈跳區', funnel: '漏斗', start: '起跑區'
+    bumper: '彈跳區', funnel: '漏斗', start: '起跑區', ledges: '壁架區'
   };
   const MAX_BALLS = 600;
   const MIN_RADIUS = 2;
@@ -83,16 +83,38 @@
     seg(0, gateY, W, gateY, { gate: true, t: 4 });
     sections.push({ type: 'start', label: LABELS.start, y0: 0, y1: gateY + 20 });
 
+    // 圓形障礙擺放規則：與牆、與其他圓的縫隙不能「小於一顆球」，
+    // 否則球會卡住。障礙可以嵌入牆內（圓心在牆外或牆上）＝穿過邊界。
+    const CLR = 2 * r + 6;
+    function circleOk(x, y, pr) {
+      if (x <= -pr + 2 || x >= W + pr - 2) return false;      // 完全在牆外看不到
+      if (x > 0 && x - pr < CLR) return false;                // 左牆縫太窄
+      if (x < W && (W - x) - pr < CLR) return false;          // 右牆縫太窄
+      for (const p of pegs) {
+        if (Math.abs(p.y - y) > p.r + pr + CLR) continue;
+        if (Math.hypot(p.x - x, p.y - y) - p.r - pr < CLR) return false;
+      }
+      return true;
+    }
+    const wallX = (side, br) => side ? W + rng() * br * 0.6 : -rng() * br * 0.6;
+
     function pegField(y0) {
       const rowsN = 6 + Math.floor(rng() * 4);
       const sx = 2 * r + 26, sy = 2 * r + 18, pr = 5;
-      const minWall = 2 * r + pr + 8;
       let y = y0 + 20;
       for (let i = 0; i < rowsN; i++) {
+        // 嵌在牆上的半圓突起
+        for (const side of [0, 1]) {
+          if (rng() < 0.45) {
+            const br = 8 + rng() * 10;
+            const x = wallX(side, br);
+            if (circleOk(x, y, br)) peg(x, y, br, { wall: true });
+          }
+        }
         const off = (i % 2) ? sx / 2 : 0;
-        for (let x = sx / 2 + off; x < W; x += sx) {
-          if (x < minWall || x > W - minWall) continue;
-          peg(x + (rng() - 0.5) * 6, y + (rng() - 0.5) * 4, pr);
+        for (let x = off - sx; x < W + sx; x += sx) {
+          const px = x + (rng() - 0.5) * 6, py = y + (rng() - 0.5) * 4;
+          if (circleOk(px, py, pr)) peg(px, py, pr);
         }
         y += sy;
       }
@@ -106,29 +128,42 @@
       let dir = rng() < 0.5 ? 1 : -1;
       let y = y0 + 10;
       for (let i = 0; i < n; i++) {
-        if (dir === 1) seg(0, y, W - gap, y + drop);
-        else seg(W, y, gap, y + drop);
+        const out = 10 + rng() * 30; // 從牆外延伸進來
+        if (dir === 1) seg(-out, y, W - gap, y + drop);
+        else seg(W + out, y, gap, y + drop);
         y += drop + 2 * r + 26;
         dir = -dir;
       }
       return y + 10;
     }
 
+    function addSpinner(cx, cy, L) {
+      const omega = (1.4 + rng() * 1.8) * (rng() < 0.5 ? -1 : 1);
+      spinners.push({ cx, cy, L, angle: rng() * Math.PI, omega, t: 5, e: 0.5, x1: 0, y1: 0, x2: 0, y2: 0 });
+      peg(cx, cy, 7, { hub: true });
+    }
+
     function spinnerField(y0) {
       const rowsN = 2 + Math.floor(rng() * 2);
       let y = y0 + 10;
       for (let k = 0; k < rowsN; k++) {
-        const cnt = (k % 2 === 0) ? 3 : 2;
-        const slot = W / cnt;
-        const L = Math.min(slot / 2 - (2 * r + 14), 120);
-        y += L + 10;
-        for (let j = 0; j < cnt; j++) {
-          const cx = slot * (j + 0.5);
-          const omega = (1.4 + rng() * 1.8) * (rng() < 0.5 ? -1 : 1);
-          spinners.push({ cx, cy: y, L, angle: rng() * Math.PI, omega, t: 5, e: 0.5, x1: 0, y1: 0, x2: 0, y2: 0 });
-          peg(cx, y, 7, { hub: true });
+        if (k % 2 === 0) {
+          const slot = W / 3;
+          const L = Math.min(slot / 2 - (2 * r + 14), 120);
+          y += L + 10;
+          for (let j = 0; j < 3; j++) addSpinner(slot * (j + 0.5), y, L);
+          y += L + 2 * r + 16;
+        } else {
+          // 兩側風車的轉軸在牆上或牆外，葉片會掃過邊界
+          const Le = 95 + rng() * 20;
+          const Lm = Math.min(110, W / 2 - Le - (2 * r + 14) - 10);
+          const L = Math.max(Le, Lm);
+          y += L + 10;
+          addSpinner(-rng() * Le * 0.3, y, Le);
+          addSpinner(W + rng() * Le * 0.3, y, Le);
+          addSpinner(W / 2, y, Lm);
+          y += L + 2 * r + 16;
         }
-        y += L + 2 * r + 16;
       }
       return y + 10;
     }
@@ -140,10 +175,41 @@
         const cnt = (k % 2 === 0) ? 4 : 3;
         const slot = W / cnt;
         for (let j = 0; j < cnt; j++) {
-          const br = 16 + rng() * 8;
-          peg(slot * (j + 0.5) + (rng() - 0.5) * 20, y + (rng() - 0.5) * 16, br, { e: 0.95, bumper: true });
+          for (let tries = 0; tries < 6; tries++) {
+            const br = 16 + rng() * 8;
+            const bx = slot * (j + 0.5) + (rng() - 0.5) * 20, by = y + (rng() - 0.5) * 16;
+            if (circleOk(bx, by, br)) { peg(bx, by, br, { e: 0.95, bumper: true }); break; }
+          }
+        }
+        // 半嵌在牆裡的彈跳器
+        if (cnt === 3) {
+          for (const side of [0, 1]) {
+            if (rng() < 0.75) {
+              const br = 16 + rng() * 10;
+              const bx = wallX(side, br), by = y + (rng() - 0.5) * 20;
+              if (circleOk(bx, by, br)) peg(bx, by, br, { e: 0.95, bumper: true });
+            }
+          }
         }
         y += 80;
+      }
+      return y + 10;
+    }
+
+    // 壁架區：從牆外伸進來的斜板，左右交錯，中間永遠留一條通道
+    function ledges(y0) {
+      const n = 4 + Math.floor(rng() * 3);
+      const maxSum = W - (2 * r + 40);
+      let side = rng() < 0.5 ? 0 : 1, prev = 0, y = y0 + 20;
+      for (let i = 0; i < n; i++) {
+        const len = Math.min(110 + rng() * (maxSum / 2 - 50), maxSum - prev);
+        const out = 20 + rng() * 30;
+        const d = (len + out) * (0.18 + rng() * 0.15); // 坡度約 10°–18°
+        if (side === 0) seg(-out, y, len, y + d);
+        else seg(W + out, y, W - len, y + d);
+        prev = len;
+        side = rng() < 0.75 ? 1 - side : side;
+        y += d + 2 * r + 40 + rng() * 30;
       }
       return y + 10;
     }
@@ -157,7 +223,7 @@
       return y0 + h + 90;
     }
 
-    const builders = { pegs: pegField, zigzag, spinner: spinnerField, bumper: bumperField, funnel };
+    const builders = { pegs: pegField, zigzag, spinner: spinnerField, bumper: bumperField, funnel, ledges };
     let y = gateY + 30;
     const add = (type) => {
       const y0 = y;
@@ -166,7 +232,7 @@
     };
 
     add('pegs');
-    const pool = shuffle(['zigzag', 'spinner', 'bumper', 'pegs', 'zigzag', 'spinner'], rng)
+    const pool = shuffle(['zigzag', 'spinner', 'bumper', 'pegs', 'ledges', 'spinner', 'ledges'], rng)
       .slice(0, 4 + Math.floor(rng() * 2));
     pool.forEach((t, i) => { add(t); if (i % 2 === 1) add('funnel'); });
     if (sections[sections.length - 1].type !== 'funnel') add('funnel');
@@ -189,13 +255,22 @@
     // 重力波：隨機位置、向外擴散的脈動力場
     const waves = [];
     const waveCount = 2 + Math.floor((finishY - gateY) / 1400);
+    const segClear = (px, py, d) => segs.every(sg => {
+      if (sg.gate) return true;
+      closest(px, py, sg.x1, sg.y1, sg.x2, sg.y2);
+      return Math.hypot(px - qx, py - qy) >= d;
+    });
     for (let i = 0; i < waveCount; i++) {
       const R = 70 + rng() * 50;
+      let x = 0, y = 0;
+      for (let tries = 0; tries < 60; tries++) {
+        x = rng() * W;               // 力場可以越過邊界
+        y = gateY + 160 + rng() * (finishY - gateY - 360);
+        if (segClear(x, y, R * 0.6)) break; // 中心避開坡道，避免把滾動中的球擋住
+      }
       waves.push({
-        x: 70 + rng() * (W - 140),
-        y: gateY + 160 + rng() * (finishY - gateY - 360),
-        R,
-        A: 1500 + rng() * 900,
+        x, y, R,
+        A: 1200 + rng() * 700,
         w: Math.PI * 2 * (0.5 + rng() * 0.5),
         k: Math.PI * 2 / 55,
         phase: rng() * Math.PI * 2
@@ -209,9 +284,9 @@
     for (let i = 0; i < pairCount; i++) {
       for (let tries = 0; tries < 400; tries++) {
         const iy = gateY + 700 + rng() * (finishY - gateY - 820);
-        const ix = 40 + rng() * (W - 80);
+        const ix = 6 + rng() * (W - 12);
         const oy = iy - (300 + rng() * 700);
-        const ox = 40 + rng() * (W - 80);
+        const ox = PR + rng() * (W - 2 * PR);
         if (oy < gateY + 80) continue;
         if (!isClear(ix, iy, PR + 2 * r + 4) || !isClear(ox, oy, PR + 2 * r + 6)) continue;
         if (portals.some(p => Math.hypot(p.ix - ix, p.iy - iy) < 80 || Math.hypot(p.ox - ox, p.oy - oy) < 80 ||

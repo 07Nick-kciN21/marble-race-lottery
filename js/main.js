@@ -376,6 +376,10 @@
       ctx.textAlign = 'left';
     }
 
+    // 障礙可以穿過邊界：只畫出牆內的部分
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, top, W, bot - top); ctx.clip();
+
     // 線段障礙
     ctx.lineCap = 'round';
     for (const s of T.segs) {
@@ -439,10 +443,18 @@
         ctx.strokeStyle = flash ? '#fff' : '#f472b6';
         ctx.stroke();
       } else {
-        ctx.fillStyle = p.hub ? '#0e7490' : '#a5b4fc';
+        ctx.fillStyle = p.hub ? '#0e7490' : p.wall ? '#6d7fc9' : '#a5b4fc';
         ctx.fill();
       }
     }
+
+    ctx.restore();
+    ctx.strokeStyle = '#3b4a7a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, top); ctx.lineTo(0, bot);
+    ctx.moveTo(W, top); ctx.lineTo(W, bot);
+    ctx.stroke();
 
     // 已完賽彈珠排在終點下方
     const cell = race.radius * 2 + 4;
@@ -496,7 +508,8 @@
     ctx.fillStyle = color;
     ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isExit ? `出口 ${num}` : `入口 ${num} ↑`, x, y + R + 13);
+    const W = race.track.width;
+    ctx.fillText(isExit ? `出口 ${num}` : `入口 ${num} ↑`, Math.max(26, Math.min(W - 26, x)), y + R + 13);
     ctx.textAlign = 'left';
   }
 
@@ -522,6 +535,7 @@
     ctx.save();
     ctx.translate(mx, my);
     ctx.scale(ms, ms);
+    ctx.beginPath(); ctx.rect(0, 0, W, T.height); ctx.clip();
     ctx.strokeStyle = '#4b5b94';
     ctx.lineWidth = 2 / ms * 0.5;
     ctx.beginPath();
