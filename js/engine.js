@@ -10,7 +10,7 @@
   const GRAVITY = 900;        // 重力 px/s²
   const STEP = 1 / 60;        // 固定時間步長
   const SUBSTEPS = 10;        // 每步子步數（避免穿透）
-  const MAX_SPEED = 1300;
+  const MAX_SPEED = 1000;
   const FRICTION = 0.04;
   const E_MARBLE = 0.6;       // 彈珠互撞恢復係數
   const BUCKET = 80;          // 空間分桶高度
@@ -55,6 +55,7 @@
     pegs: '釘板區', zigzag: '之字坡道', spinner: '旋轉風車',
     bumper: '彈跳區', funnel: '漏斗', start: '起跑區'
   };
+  const MAX_BALLS = 600;
 
   function buildTrack(rng, radius, count) {
     const W = WIDTH, r = radius;
@@ -168,9 +169,56 @@
     if (sections[sections.length - 1].type !== 'funnel') add('funnel');
 
     const finishY = y + 50;
-    // 更新彈簧角度端點
     spinners.forEach(updateSpinner);
-    return { width: W, segs, pegs, spinners, sections, spawn, gateY, finishY, height: finishY + 160 };
+
+    // 檢查某點周圍是否沒有障礙物
+    function isClear(px, py, clr) {
+      for (const s of segs) {
+        if (s.gate) continue;
+        closest(px, py, s.x1, s.y1, s.x2, s.y2);
+        if (Math.hypot(px - qx, py - qy) < clr + s.t) return false;
+      }
+      for (const p of pegs) if (Math.hypot(px - p.x, py - p.y) < clr + p.r) return false;
+      for (const s of spinners) if (Math.hypot(px - s.cx, py - s.cy) < clr + s.L) return false;
+      return true;
+    }
+
+    // 重力波：隨機位置、向外擴散的脈動力場
+    const waves = [];
+    const waveCount = 2 + Math.floor((finishY - gateY) / 1400);
+    for (let i = 0; i < waveCount; i++) {
+      const R = 70 + rng() * 50;
+      waves.push({
+        x: 70 + rng() * (W - 140),
+        y: gateY + 160 + rng() * (finishY - gateY - 360),
+        R,
+        A: 1500 + rng() * 900,
+        w: Math.PI * 2 * (0.5 + rng() * 0.5),
+        k: Math.PI * 2 / 55,
+        phase: rng() * Math.PI * 2
+      });
+    }
+
+    // 傳送門：一律從下方（入口）傳送到上方（出口）
+    const portals = [];
+    const pairCount = 2 + (finishY - gateY > 3600 ? 1 : 0);
+    const PR = 22;
+    for (let i = 0; i < pairCount; i++) {
+      for (let tries = 0; tries < 400; tries++) {
+        const iy = gateY + 700 + rng() * (finishY - gateY - 820);
+        const ix = 40 + rng() * (W - 80);
+        const oy = iy - (300 + rng() * 700);
+        const ox = 40 + rng() * (W - 80);
+        if (oy < gateY + 80) continue;
+        if (!isClear(ix, iy, PR + 2 * r + 4) || !isClear(ox, oy, PR + 2 * r + 6)) continue;
+        if (portals.some(p => Math.hypot(p.ix - ix, p.iy - iy) < 80 || Math.hypot(p.ox - ox, p.oy - oy) < 80 ||
+            Math.hypot(p.ix - ox, p.iy - oy) < 60 || Math.hypot(p.ox - ix, p.oy - iy) < 60)) continue;
+        portals.push({ ix, iy, ox, oy, R: PR, used: -99 });
+        break;
+      }
+    }
+
+    return { width: W, segs, pegs, spinners, waves, portals, sections, spawn, gateY, finishY, height: finishY + 160 };
   }
 
   function updateSpinner(s) {
@@ -231,23 +279,39 @@
 
   // ---------- 比賽 ----------
   class Race {
-    constructor({ names, seed }) {
+    // entries: [{ name, count }]，count 為該參賽者的彈珠數（權重）
+    // shuffleCount: 「隨機分布」次數，會改變起跑位置但仍可重現
+    constructor({ entries, names, seed, shuffleCount = 0 }) {
+      if (!entries) entries = names.map(name => ({ name, count: 1 }));
       this.seed = String(seed);
-      this.names = names.slice();
-      const n = names.length;
-      this.radius = n > 80 ? 7 : n > 50 ? 8 : n > 25 ? 10 : 12;
+      this.shuffleCount = shuffleCount | 0;
+      this.entries = entries.map(e => ({ name: e.name, count: Math.max(1, e.count | 0) }));
+      this.names = this.entries.map(e => e.name);
+      // 總數超過上限時按比例縮減，維持各人機率比例
+      const total = this.entries.reduce((s, e) => s + e.count, 0);
+      if (total > MAX_BALLS) {
+        const k = MAX_BALLS / total;
+        this.entries.forEach(e => { e.count = Math.max(1, Math.floor(e.count * k)); });
+      }
+      const balls = [];
+      this.entries.forEach((e, idx) => { for (let k = 0; k < e.count; k++) balls.push(idx); });
+      const n = balls.length;
+      // 彈珠尺寸（原版的 1/3）
+      this.radius = n > 300 ? 2.3 : n > 150 ? 2.7 : n > 60 ? 3.3 : 4;
       this.track = buildTrack(makeRng('track:' + this.seed), this.radius, n);
       this.buckets = buildBuckets(this.track);
       this.rng = makeRng('sim:' + this.seed);
+      this.simTime = 0;
 
-      const order = shuffle(names.map((_, i) => i), makeRng('order:' + this.seed));
+      const orderKey = 'order:' + this.seed + (this.shuffleCount ? ':' + this.shuffleCount : '');
+      const order = shuffle(balls, makeRng(orderKey));
       this.marbles = order.map((idx, k) => {
         const p = this.track.spawn[k];
         const c = colorFor(idx);
         return {
-          id: idx, name: names[idx], color: c.color, dark: c.dark,
+          id: idx, name: this.entries[idx].name, color: c.color, dark: c.dark,
           x: p.x, y: p.y, vx: 0, vy: 0, r: this.radius,
-          finished: false, rank: 0, time: 0,
+          finished: false, rank: 0, time: 0, portals: 0,
           chkX: p.x, chkY: p.y, chkT: 0, bestY: p.y, bestT: 0
         };
       });
@@ -290,8 +354,18 @@
       for (const s of T.spinners) { s.angle += s.omega * dt; updateSpinner(s); }
 
       const act = this.active;
+      this.simTime += dt;
+      const t = this.simTime;
       for (const m of act) {
         m.vy += GRAVITY * dt;
+        for (const g of T.waves) {
+          const dx = m.x - g.x, dy = m.y - g.y, d2 = dx * dx + dy * dy;
+          if (d2 < g.R * g.R && d2 > 1) {
+            const d = Math.sqrt(d2);
+            const f = g.A * Math.sin(g.w * t - g.k * d + g.phase) * (1 - d / g.R) * dt / d;
+            m.vx += dx * f; m.vy += dy * f;
+          }
+        }
         const sp = m.vx * m.vx + m.vy * m.vy;
         if (sp > MAX_SPEED * MAX_SPEED) {
           const k = MAX_SPEED / Math.sqrt(sp); m.vx *= k; m.vy *= k;
@@ -335,6 +409,7 @@
             p.hit = this.steps;
           }
         }
+        if (this.gateOpen) this.teleport(m);
       }
 
       // 彈珠互撞（依 y 排序後掃描）
@@ -374,6 +449,25 @@
       }
     }
 
+    // 傳送門：每顆彈珠每個傳送門只會被傳送一次，避免無限循環
+    teleport(m) {
+      const P = this.track.portals;
+      for (let i = 0; i < P.length; i++) {
+        if (m.portals & (1 << i)) continue;
+        const p = P[i];
+        const dx = m.x - p.ix, dy = m.y - p.iy;
+        if (dx * dx + dy * dy < p.R * p.R) {
+          m.portals |= (1 << i);
+          m.x = p.ox + (this.rng() - 0.5) * p.R;
+          m.y = p.oy + (this.rng() - 0.5) * p.R * 0.5;
+          m.vx *= 0.4; m.vy = 0;
+          m.bestY = m.y; m.bestT = 0; m.chkX = m.x; m.chkY = m.y;
+          p.used = this.steps;
+          return;
+        }
+      }
+    }
+
     // 卡住偵測：原地不動或長時間沒有前進就輕推一下
     unstick() {
       for (const m of this.active) {
@@ -405,7 +499,7 @@
     }
   }
 
-  const api = { Race, WIDTH, STEP, randomSeed, makeRng };
+  const api = { Race, WIDTH, STEP, MAX_BALLS, randomSeed, makeRng };
   global.MarbleEngine = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

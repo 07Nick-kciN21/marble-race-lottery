@@ -18,7 +18,7 @@
 
       <section class="card">
         <label class="label" for="names">參賽名單 <span id="nameCount" class="badge">0</span></label>
-        <textarea id="names" rows="8" spellcheck="false" placeholder="每行輸入一個名字（最多 200 位）"></textarea>
+        <textarea id="names" rows="8" spellcheck="false" placeholder="每行一個名字；加 *數量 可放多顆球，例如：王小明*10"></textarea>
         <div class="row">
           <button id="btnSample" class="ghost" type="button">範例名單</button>
           <button id="btnClear" class="ghost" type="button">清空</button>
@@ -42,7 +42,8 @@
       </section>
 
       <div class="actions">
-        <button id="btnNewTrack" class="secondary" type="button">換一條賽道</button>
+        <button id="btnNewTrack" class="secondary" type="button">換賽道</button>
+        <button id="btnShuffle" class="secondary" type="button">隨機分布</button>
         <button id="btnStart" class="primary" type="button">開始比賽</button>
       </div>
 
@@ -51,7 +52,11 @@
         <ol id="leaderboard"></ol>
       </section>
 
-      <footer class="foot">相同名單與種子會得到相同賽道與結果，可供事後驗證。</footer>
+      <footer class="foot">
+        名單寫成 <code>王小明*10</code> 就會放 10 顆球，球越多中獎機率越高。<br>
+        賽道上的<span class="k-wave">紫色漣漪</span>是重力波，<span class="k-in">橘色</span>傳送門會把球送回上方的<span class="k-out">藍色</span>出口（每顆球每個門只會傳送一次）。<br>
+        相同名單、種子與分布次數會得到相同結果，可供事後驗證。
+      </footer>
     </aside>
 
     <main class="stage">

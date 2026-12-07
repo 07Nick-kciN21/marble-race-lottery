@@ -92,8 +92,8 @@ button.primary {
   font-weight: 700;
 }
 button.secondary { background: #233064; }
-.actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
-.actions button { padding: 12px; font-size: 1rem; }
+.actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; }
+.actions button { padding: 12px 6px; font-size: .95rem; }
 
 /* ---------- Leaderboard ---------- */
 .board { flex: 1; min-height: 180px; display: flex; flex-direction: column; }
@@ -221,3 +221,9 @@ button.secondary { background: #233064; }
 @media (prefers-reduced-motion: reduce) {
   .countdown, .modal-box { animation: none; }
 }
+
+.foot code { background: #0d142b; padding: 1px 5px; border-radius: 4px; color: var(--text); }
+.k-wave { color: #c084fc; }
+.k-in { color: #fb923c; }
+.k-out { color: #38bdf8; }
+.cnt { color: var(--accent2); font-size: .75rem; margin-left: 4px; }

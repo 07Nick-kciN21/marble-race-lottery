@@ -9,7 +9,7 @@
   const el = {
     names: $('names'), nameCount: $('nameCount'), winners: $('winners'), mode: $('mode'),
     seed: $('seed'), btnStart: $('btnStart'), btnNewTrack: $('btnNewTrack'),
-    btnSample: $('btnSample'), btnClear: $('btnClear'), btnShare: $('btnShare'),
+    btnSample: $('btnSample'), btnShuffle: $('btnShuffle'), btnClear: $('btnClear'), btnShare: $('btnShare'),
     leaderboard: $('leaderboard'), raceTime: $('raceTime'), btnCam: $('btnCam'),
     countdown: $('countdown'), seedInfo: $('seedInfo'), modal: $('modal'),
     modalSub: $('modalSub'), winnerList: $('winnerList'), btnCopy: $('btnCopy'),
@@ -25,6 +25,7 @@
 
   let race = null;
   let autoSeed = E.randomSeed();
+  let shuffleCount = 0;
   let speed = 1, camMode = 'leader', camY = 0, freeY = 0;
   let acc = 0, lastT = 0, boardT = 0, goUntil = 0;
   let result = null, rebuildTimer = 0, dpr = 1;
@@ -49,15 +50,37 @@
   }
 
   // ---------- 設定 ----------
-  function parseNames() {
-    return el.names.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 200);
+  // 「王小明*10」→ { name: '王小明', count: 10 }
+  function parseEntries() {
+    const out = [];
+    for (const raw of el.names.value.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const m = line.match(/^(.*?)\s*[*＊×]\s*(\d+)$/);
+      const name = (m ? m[1] : line).trim();
+      if (!name) continue;
+      const count = m ? Math.max(1, Math.min(E.MAX_BALLS, parseInt(m[2], 10) || 1)) : 1;
+      out.push({ name, count });
+      if (out.length >= 200) break;
+    }
+    return out;
   }
+  const totalBalls = (entries) => {
+    const t = entries.reduce((s, e) => s + e.count, 0);
+    return t <= E.MAX_BALLS ? t : entries.reduce((s, e) => s + Math.max(1, Math.floor(e.count * E.MAX_BALLS / t)), 0);
+  };
+  const entryLine = (e) => e.count > 1 ? `${e.name}*${e.count}` : e.name;
   function readSettings() {
-    const names = parseNames();
+    const entries = parseEntries();
     let w = parseInt(el.winners.value, 10);
     if (!Number.isFinite(w) || w < 1) w = 1;
-    w = Math.min(w, Math.max(1, names.length - 1));
-    return { names, winners: w, mode: el.mode.value, seed: el.seed.value.trim() || autoSeed };
+    w = Math.min(w, Math.max(1, entries.length - 1));
+    return { entries, winners: w, mode: el.mode.value, seed: el.seed.value.trim() || autoSeed };
+  }
+  function updateCount(entries) {
+    const balls = totalBalls(entries);
+    el.nameCount.textContent = `${entries.length} 人・${balls} 顆`;
+    el.nameCount.title = entries.reduce((s, e) => s + e.count, 0) > E.MAX_BALLS ? `總球數上限 ${E.MAX_BALLS} 顆，已依比例縮減` : '';
   }
   function save() {
     try {
@@ -73,6 +96,7 @@
       if (p.has('winners')) el.winners.value = p.get('winners');
       if (p.get('mode') === 'last') el.mode.value = 'last';
       if (p.has('seed')) el.seed.value = p.get('seed');
+      shuffleCount = Math.max(0, parseInt(p.get('shuffle'), 10) || 0);
       return;
     }
     try {
@@ -92,25 +116,26 @@
   function build() {
     clearTimeout(rebuildTimer); rebuildTimer = 0;
     const s = readSettings();
-    el.nameCount.textContent = s.names.length;
+    updateCount(s.entries);
     result = null; acc = 0; camY = 0; freeY = 0;
-    if (s.names.length < 2) {
+    if (s.entries.length < 2) {
       race = null;
       el.seedInfo.textContent = '請輸入至少 2 位參賽者';
       renderBoard();
       updateStartLabel();
       return false;
     }
-    race = new E.Race({ names: s.names, seed: s.seed });
+    race = new E.Race({ entries: s.entries, seed: s.seed, shuffleCount });
     race.config = s;
-    el.seedInfo.textContent = `種子 ${s.seed} ・ ${s.names.length} 顆彈珠 ・ 抽 ${s.winners} 位`;
+    el.seedInfo.textContent = `種子 ${s.seed}` + (shuffleCount ? ` ・ 分布 #${shuffleCount}` : '') +
+      ` ・ ${s.entries.length} 人 ${race.marbles.length} 顆球 ・ 抽 ${s.winners} 位`;
     renderBoard();
     updateStartLabel();
     return true;
   }
   function scheduleRebuild() {
     save();
-    el.nameCount.textContent = parseNames().length;
+    updateCount(parseEntries());
     if (race && (race.state === 'countdown' || race.state === 'running')) return;
     clearTimeout(rebuildTimer);
     rebuildTimer = setTimeout(build, 350);
@@ -132,16 +157,30 @@
   function checkProgress() {
     if (!race || result || !race.gateOpen) return;
     const { winners: W, mode } = race.config;
+    // 依「人」判定：每人取第一顆（最先模式）或最後一顆（最後模式）抵達的球
+    const pick = (balls, limit) => {
+      const seen = new Set(), out = [];
+      for (const m of balls) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id); out.push(m);
+        if (out.length >= limit) break;
+      }
+      return out;
+    };
     let winners = null;
-    if (mode === 'first' && race.finishOrder.length >= W) {
-      winners = race.finishOrder.slice(0, W);
-    } else if (mode === 'last' && race.active.length <= W) {
-      const rest = race.active.slice().sort((a, b) => a.y - b.y);
-      const fill = race.finishOrder.slice().reverse().slice(0, W - rest.length);
-      winners = rest.concat(fill);
+    if (mode === 'first') {
+      const got = pick(race.finishOrder, W);
+      if (got.length >= W) winners = got;
+    } else {
+      const rest = pick(race.active.slice().sort((a, b) => a.y - b.y), Infinity);
+      if (rest.length <= W) {
+        const ids = new Set(rest.map(m => m.id));
+        const fill = pick(race.finishOrder.slice().reverse().filter(m => !ids.has(m.id)), W - rest.length);
+        winners = rest.concat(fill);
+      }
     }
     if (winners) {
-      result = { winners, seed: race.seed, mode, total: race.marbles.length };
+      result = { winners, seed: race.seed, mode, total: race.entries.length, shuffle: race.shuffleCount };
       setTimeout(showResult, 700);
     }
   }
@@ -149,10 +188,10 @@
     if (!result) return;
     const r = result;
     el.modalSub.textContent = (r.mode === 'first' ? `最先抵達終點的 ${r.winners.length} 位` : `最後抵達終點的 ${r.winners.length} 位`)
-      + `（共 ${r.total} 人・種子 ${r.seed}）`;
+      + `（共 ${r.total} 人・種子 ${r.seed}${r.shuffle ? '・分布 #' + r.shuffle : ''}）`;
     el.winnerList.innerHTML = r.winners.map((m, i) =>
       `<li><span class="pos">#${i + 1}</span><span class="dot" style="background:${m.color}"></span>` +
-      `<span class="nm">${esc(m.name)}</span><span class="tm">${m.finished ? m.time.toFixed(2) + ' s' : '比賽中'}</span></li>`
+      `<span class="nm">${esc(m.name)}${ballBadge(m.id)}</span><span class="tm">${m.finished ? m.time.toFixed(2) + ' s' : '比賽中'}</span></li>`
     ).join('');
     el.modal.classList.remove('hidden');
     el.btnClose.focus();
@@ -161,14 +200,15 @@
   function closeModal() { el.modal.classList.add('hidden'); }
   function resultText() {
     const r = result;
-    const head = `彈珠賽跑抽籤結果（${r.mode === 'first' ? '最先抵達' : '最後抵達'}・共 ${r.total} 人・種子 ${r.seed}）`;
+    const head = `彈珠賽跑抽籤結果（${r.mode === 'first' ? '最先抵達' : '最後抵達'}・共 ${r.total} 人・種子 ${r.seed}${r.shuffle ? '・分布 #' + r.shuffle : ''}）`;
     return head + '\n' + r.winners.map((m, i) => `${i + 1}. ${m.name}`).join('\n');
   }
   function removeWinners() {
     if (!result) return;
     const ids = new Set(result.winners.map(m => m.id));
-    el.names.value = race.names.filter((_, i) => !ids.has(i)).join('\n');
+    el.names.value = race.entries.filter((_, i) => !ids.has(i)).map(entryLine).join('\n');
     autoSeed = E.randomSeed();
+    shuffleCount = 0;
     save(); closeModal(); build();
     toast(`已移除 ${ids.size} 位中獎者`);
   }
@@ -197,13 +237,25 @@
     if (!race) { el.leaderboard.innerHTML = ''; el.raceTime.textContent = '0.00 s'; return; }
     const winIds = result ? new Set(result.winners.map(m => m.id)) : null;
     const fy = race.track.finishY, sy = race.track.gateY;
-    el.leaderboard.innerHTML = race.ranking().map((m, i) => {
+    // 每人以最前面的一顆球排名
+    const seen = new Set(), rows = [];
+    for (const m of race.ranking()) { if (!seen.has(m.id)) { seen.add(m.id); rows.push(m); } }
+    const done = new Map();
+    for (const m of race.finishOrder) done.set(m.id, (done.get(m.id) || 0) + 1);
+    el.leaderboard.innerHTML = rows.map((m, i) => {
       const pct = Math.max(0, Math.min(99, Math.round((m.y - sy) / (fy - sy) * 100)));
       const cls = (m.finished ? 'done' : '') + (winIds && winIds.has(m.id) ? ' win' : '');
+      const cnt = race.entries[m.id].count;
+      const badge = cnt > 1 ? `<span class="cnt">${done.get(m.id) || 0}/${cnt}</span>` : '';
       return `<li class="${cls}"><span class="pos">${i + 1}</span><span class="dot" style="background:${m.color}"></span>` +
-        `<span class="nm">${esc(m.name)}</span><span class="tm">${m.finished ? m.time.toFixed(2) + ' s' : (race.gateOpen ? pct + '%' : '')}</span></li>`;
+        `<span class="nm">${esc(m.name)}${badge}</span><span class="tm">${m.finished ? m.time.toFixed(2) + ' s' : (race.gateOpen ? pct + '%' : '')}</span></li>`;
     }).join('');
     el.raceTime.textContent = race.time.toFixed(2) + ' s';
+  }
+
+  function ballBadge(id) {
+    const c = race && race.entries[id] ? race.entries[id].count : 1;
+    return c > 1 ? `<span class="cnt">×${c}</span>` : '';
   }
 
   // ---------- 鏡頭 ----------
@@ -324,6 +376,34 @@
       ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke();
     }
 
+    // 重力波：向外擴散的漣漪
+    const tm = race.simTime;
+    for (const g of T.waves) {
+      if (!inView(g.y - g.R, g.y + g.R)) continue;
+      const bg = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, g.R);
+      bg.addColorStop(0, 'rgba(168,85,247,0.22)');
+      bg.addColorStop(1, 'rgba(168,85,247,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath(); ctx.arc(g.x, g.y, g.R, 0, Math.PI * 2); ctx.fill();
+      const lambda = Math.PI * 2 / g.k;
+      let d0 = ((g.w * tm + g.phase - Math.PI / 2) / g.k) % lambda;
+      if (d0 < 0) d0 += lambda;
+      ctx.lineWidth = 2;
+      for (let d = d0; d < g.R; d += lambda) {
+        ctx.strokeStyle = `rgba(192,132,252,${(0.75 * (1 - d / g.R)).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(g.x, g.y, d, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = '#c084fc';
+      ctx.beginPath(); ctx.arc(g.x, g.y, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 傳送門
+    T.portals.forEach((p, i) => {
+      const flash = race.steps - p.used < 12;
+      if (inView(p.iy - p.R, p.iy + p.R)) drawPortal(p.ix, p.iy, p.R, '#fb923c', tm, false, i + 1, false);
+      if (inView(p.oy - p.R, p.oy + p.R)) drawPortal(p.ox, p.oy, p.R, '#38bdf8', -tm, true, i + 1, flash);
+    });
+
     // 釘子 / 彈跳器
     for (const p of T.pegs) {
       if (!inView(p.y - p.r, p.y + p.r)) continue;
@@ -352,9 +432,10 @@
     // 比賽中彈珠
     const labelAll = race.marbles.length <= 30;
     const ranking = race.active.slice().sort((a, b) => b.y - a.y);
-    const top3 = new Set(ranking.slice(0, 3));
+    const top3 = new Set(), ids = new Set();
+    for (const m of ranking) { if (ids.has(m.id)) continue; ids.add(m.id); top3.add(m); if (top3.size >= 3) break; }
     for (const m of race.active) if (inView(m.y - 20, m.y + 20)) drawMarble(m, m.x, m.y);
-    ctx.font = 'bold 12px "Noto Sans TC", sans-serif';
+    ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
     for (const m of race.active) {
@@ -369,6 +450,31 @@
     ctx.restore();
 
     drawMinimap(cw, ch, mapW);
+  }
+
+  function drawPortal(x, y, R, color, t, isExit, num, flash) {
+    ctx.save();
+    ctx.translate(x, y);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, isExit ? 'rgba(56,189,248,0.05)' : 'rgba(0,0,0,0.9)');
+    g.addColorStop(0.7, isExit ? 'rgba(56,189,248,0.25)' : 'rgba(251,146,60,0.35)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    ctx.rotate(t * 3);
+    ctx.strokeStyle = flash ? '#ffffff' : color;
+    ctx.lineWidth = flash ? 4 : 2.5;
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.arc(0, 0, R - 2 - k * 4, k * 2.1, k * 2.1 + Math.PI * 1.2);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.fillStyle = color;
+    ctx.font = 'bold 11px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(isExit ? `出口 ${num}` : `入口 ${num} ↑`, x, y + R + 13);
+    ctx.textAlign = 'left';
   }
 
   function drawMarble(m, x, y) {
@@ -400,9 +506,17 @@
     ctx.stroke();
     ctx.fillStyle = '#fbbf24';
     ctx.fillRect(0, T.finishY - 4 / ms, W, 3 / ms);
+    for (const g of T.waves) {
+      ctx.fillStyle = 'rgba(192,132,252,0.35)';
+      ctx.beginPath(); ctx.arc(g.x, g.y, g.R, 0, Math.PI * 2); ctx.fill();
+    }
+    for (const p of T.portals) {
+      ctx.fillStyle = '#fb923c'; ctx.beginPath(); ctx.arc(p.ix, p.iy, 2.5 / ms, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(p.ox, p.oy, 2.5 / ms, 0, Math.PI * 2); ctx.fill();
+    }
     for (const m of race.active) {
       ctx.fillStyle = m.color;
-      ctx.beginPath(); ctx.arc(m.x, m.y, 2.2 / ms, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(m.x, m.y, 1.6 / ms, 0, Math.PI * 2); ctx.fill();
     }
     ctx.strokeStyle = 'rgba(255,255,255,0.7)';
     ctx.lineWidth = 1.5 / ms;
@@ -448,22 +562,29 @@
   el.names.addEventListener('input', scheduleRebuild);
   el.winners.addEventListener('input', scheduleRebuild);
   el.mode.addEventListener('change', scheduleRebuild);
-  el.seed.addEventListener('input', scheduleRebuild);
+  el.seed.addEventListener('input', () => { shuffleCount = 0; scheduleRebuild(); });
   el.btnStart.addEventListener('click', start);
   el.btnNewTrack.addEventListener('click', () => {
     if (el.seed.value.trim()) { el.seed.value = ''; save(); }
     autoSeed = E.randomSeed();
+    shuffleCount = 0;
     build();
+  });
+  el.btnShuffle.addEventListener('click', () => {
+    shuffleCount++;
+    closeModal();
+    if (build()) toast(`已重新隨機分布起跑位置（#${shuffleCount}）`);
   });
   el.btnSample.addEventListener('click', () => { el.names.value = SAMPLE.join('\n'); save(); build(); });
   el.btnClear.addEventListener('click', () => { el.names.value = ''; save(); build(); el.names.focus(); });
   el.btnShare.addEventListener('click', () => {
     const s = readSettings();
     const url = new URL(location.href.split('?')[0]);
-    url.searchParams.set('names', s.names.join(','));
+    url.searchParams.set('names', s.entries.map(entryLine).join(','));
     url.searchParams.set('winners', s.winners);
     url.searchParams.set('mode', s.mode);
     url.searchParams.set('seed', s.seed);
+    if (shuffleCount) url.searchParams.set('shuffle', shuffleCount);
     copyText(url.toString());
   });
   el.btnCam.addEventListener('click', () => setCam(CAM_ORDER[(CAM_ORDER.indexOf(camMode) + 1) % CAM_ORDER.length]));
