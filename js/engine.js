@@ -137,8 +137,10 @@
       return y + 10;
     }
 
-    function addSpinner(cx, cy, L) {
-      const omega = (1.4 + rng() * 1.8) * (rng() < 0.5 ? -1 : 1);
+    // dir：1 = 順時針（上方葉片往右）、-1 = 逆時針、省略 = 隨機
+    function addSpinner(cx, cy, L, dir) {
+      const sign = dir ? Math.sign(dir) : (rng() < 0.5 ? -1 : 1);
+      const omega = (1.4 + rng() * 1.8) * sign;
       spinners.push({ cx, cy, L, angle: rng() * Math.PI, omega, t: 5, e: 0.5, x1: 0, y1: 0, x2: 0, y2: 0 });
       peg(cx, cy, 7, { hub: true });
     }
@@ -231,7 +233,16 @@
       seg(0, y0, W / 2 - g / 2, y0 + h, { oneSided: true });
       seg(W, y0, W / 2 + g / 2, y0 + h, { oneSided: true });
       const L = 120 + rng() * 50;
-      addSpinner(W / 2, y0 + h - 45, L);
+      // 轉向與最後一個斜坡相反：斜坡往右下（球往右滾）→ 風車逆時針，上方葉片往左迎向來球
+      let dir = 0;
+      for (let i = segs.length - 3; i >= 0; i--) {
+        const sg = segs[i];
+        if (sg.gate || sg.oneSided || sg.y1 === sg.y2) continue;
+        const downhill = sg.y2 > sg.y1 ? Math.sign(sg.x2 - sg.x1) : Math.sign(sg.x1 - sg.x2);
+        dir = -downhill;
+        break;
+      }
+      addSpinner(W / 2, y0 + h - 45, L, dir);
       return y0 + h + Math.max(90, L - 20);
     }
 
