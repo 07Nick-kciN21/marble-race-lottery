@@ -304,14 +304,39 @@
     const portals = [];
     const pairCount = 2 + (finishY - gateY > 3600 ? 1 : 0);
     const PR = 22;
+    // 從 (x, y) 往正上方看 len 距離，是否被線段擋住（onlyOneSided：只看漏斗壁）
+    function rayBlocked(x, y, len, onlyOneSided) {
+      for (const sg of segs) {
+        if (sg.gate || (onlyOneSided && !sg.oneSided)) continue;
+        const lo = Math.min(sg.x1, sg.x2) - sg.t, hi = Math.max(sg.x1, sg.x2) + sg.t;
+        if (x < lo || x > hi) continue;
+        const u = sg.x2 === sg.x1 ? 0 : Math.max(0, Math.min(1, (x - sg.x1) / (sg.x2 - sg.x1)));
+        const sy = sg.y1 + (sg.y2 - sg.y1) * u;
+        if (sy < y && sy > y - len) return true;
+      }
+      return false;
+    }
+    // 入口要「看得到天空」：正上方一段距離內沒有斜坡、壁架，也不在任何漏斗壁的下方
+    function entryReachable(x, y, sky) {
+      for (const dx of [-PR * 0.7, 0, PR * 0.7]) {
+        const rx = Math.max(r + 1, Math.min(W - r - 1, x + dx));
+        if (rayBlocked(rx, y, sky, false)) return false;
+        if (rayBlocked(rx, y, 2000, true)) return false;
+      }
+      return true;
+    }
+
     for (let i = 0; i < pairCount; i++) {
-      for (let tries = 0; tries < 400; tries++) {
+      for (let tries = 0; tries < 1600; tries++) {
+        const sky = tries < 800 ? 350 : 180; // 先嚴格，放不下再放寬（仍不在斜坡正下方）
         const iy = gateY + 700 + rng() * (finishY - gateY - 820);
         const ix = 6 + rng() * (W - 12);
         const oy = iy - (300 + rng() * 700);
         const ox = PR + rng() * (W - 2 * PR);
         if (oy < gateY + 80) continue;
         if (!isClear(ix, iy, PR + 2 * r + 4) || !isClear(ox, oy, PR + 2 * r + 6)) continue;
+        if (!entryReachable(ix, iy, sky)) continue;
+        if (rayBlocked(ox, oy, 2000, true)) continue; // 出口不能在漏斗壁下方的死角
         if (portals.some(p => Math.hypot(p.ix - ix, p.iy - iy) < 80 || Math.hypot(p.ox - ox, p.oy - oy) < 80 ||
             Math.hypot(p.ix - ox, p.iy - oy) < 60 || Math.hypot(p.ox - ix, p.oy - iy) < 60)) continue;
         portals.push({ ix, iy, ox, oy, R: PR, used: -99 });
