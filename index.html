@@ -18,7 +18,7 @@
 
       <section class="card">
         <label class="label" for="names">參賽名單 <span id="nameCount" class="badge">0</span></label>
-        <textarea id="names" rows="8" spellcheck="false" placeholder="每行一個名字；加 *數量 可放多顆球，例如：王小明*10"></textarea>
+        <textarea id="names" rows="8" spellcheck="false" placeholder="每行一個名字；加 *數量 可放多顆球，例如：王小明*10（總共最多 5000 顆）"></textarea>
         <div class="row">
           <button id="btnSample" class="ghost" type="button">範例名單</button>
           <button id="btnClear" class="ghost" type="button">清空</button>
@@ -42,7 +42,7 @@
             <span><output id="sizeVal">自動</output>
             <button id="btnSizeAuto" class="ghost mini" type="button">自動</button></span>
           </div>
-          <input id="size" type="range" min="2" max="14" step="0.5" value="4">
+          <input id="size" type="range" min="1.5" max="14" step="0.5" value="4">
         </div>
         <label class="label span2">亂數種子（留空則自動產生）
           <input id="seed" type="text" placeholder="例如 2026" autocomplete="off">

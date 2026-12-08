@@ -13,8 +13,9 @@
   const MAX_SPEED = 1000;
   const FRICTION = 0.04;
   const E_MARBLE = 0.6;       // 彈珠互撞恢復係數
-  const BUCKET = 80;          // 空間分桶高度
-  const PAD = 40;
+  const CELL = 40;            // 障礙物空間網格大小
+  const PAD = 20;
+  const GRID_X0 = -80;        // 網格涵蓋牆外一段距離（障礙可穿過邊界）
   const COUNTDOWN_STEPS = 180;
   const TIME_LIMIT_STEPS = 60 * 300; // 安全上限：5 分鐘
 
@@ -55,10 +56,18 @@
     pegs: '釘板區', zigzag: '之字坡道', spinner: '旋轉風車',
     bumper: '彈跳區', funnel: '漏斗', finalFunnel: '終點漏斗', start: '起跑區', ledges: '壁架區'
   };
-  const MAX_BALLS = 600;
-  const MIN_RADIUS = 2;
+  const MAX_BALLS = 5000;
+  const MIN_RADIUS = 1.5;
   const MAX_RADIUS = 14;
-  function autoRadius(n) { return n > 300 ? 2.3 : n > 150 ? 2.7 : n > 60 ? 3.3 : 4; }
+  // 球很多時限制大小，避免起跑區過高、賽道塞死
+  function maxRadiusFor(n) {
+    const cell = Math.sqrt((WIDTH - 24) * 1500 / Math.max(1, n));
+    return Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, Math.floor((cell - 4) / 2 * 2) / 2));
+  }
+  function autoRadius(n) {
+    const a = n > 2500 ? 1.5 : n > 1200 ? 1.8 : n > 600 ? 2 : n > 300 ? 2.3 : n > 150 ? 2.7 : n > 60 ? 3.3 : 4;
+    return Math.min(a, maxRadiusFor(n));
+  }
 
   function buildTrack(rng, radius, count) {
     const W = WIDTH, r = radius;
@@ -344,7 +353,10 @@
       }
     }
 
-    return { width: W, segs, pegs, spinners, waves, portals, sections, spawn, gateY, finishY, height: finishY + 160 };
+    // 終點下方要放得下所有完賽的球
+    const trayRows = Math.ceil(count / Math.floor((W - 20) / cell));
+    const height = finishY + Math.max(160, 60 + trayRows * cell + 40);
+    return { width: W, segs, pegs, spinners, waves, portals, sections, spawn, gateY, finishY, height };
   }
 
   function updateSpinner(s) {
@@ -352,20 +364,30 @@
     s.x1 = s.cx - c; s.y1 = s.cy - d; s.x2 = s.cx + c; s.y2 = s.cy + d;
   }
 
-  function buildBuckets(track) {
-    const nb = Math.ceil(track.height / BUCKET) + 1;
-    const buckets = [];
-    for (let i = 0; i < nb; i++) buckets.push({ segs: [], pegs: [], spins: [] });
-    const add = (key, obj, ymin, ymax) => {
-      const a = Math.max(0, Math.floor((ymin - PAD) / BUCKET));
-      const b = Math.min(nb - 1, Math.floor((ymax + PAD) / BUCKET));
-      for (let i = a; i <= b; i++) buckets[i][key].push(obj);
+  // 二維網格：每格只存放可能碰到的障礙物
+  function buildGrid(track) {
+    const cols = Math.ceil((track.width - 2 * GRID_X0) / CELL) + 1;
+    const rows = Math.ceil(track.height / CELL) + 1;
+    const cells = new Array(cols * rows);
+    for (let i = 0; i < cells.length; i++) cells[i] = { segs: [], pegs: [], spins: [] };
+    const cx = (x) => Math.max(0, Math.min(cols - 1, Math.floor((x - GRID_X0) / CELL)));
+    const cy = (y) => Math.max(0, Math.min(rows - 1, Math.floor(y / CELL)));
+    const add = (key, obj, x0, y0, x1, y1) => {
+      const a = cx(x0 - PAD), b = cx(x1 + PAD), c = cy(y0 - PAD), d = cy(y1 + PAD);
+      for (let r = c; r <= d; r++) for (let q = a; q <= b; q++) cells[r * cols + q][key].push(obj);
     };
-    track.segs.forEach(s => add('segs', s, Math.min(s.y1, s.y2), Math.max(s.y1, s.y2)));
-    track.pegs.forEach(p => add('pegs', p, p.y - p.r, p.y + p.r));
-    track.spinners.forEach(s => add('spins', s, s.cy - s.L, s.cy + s.L));
-    return buckets;
+    track.segs.forEach(s => add('segs', s, Math.min(s.x1, s.x2) - s.t, Math.min(s.y1, s.y2) - s.t, Math.max(s.x1, s.x2) + s.t, Math.max(s.y1, s.y2) + s.t));
+    track.pegs.forEach(p => add('pegs', p, p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r));
+    track.spinners.forEach(s => add('spins', s, s.cx - s.L - s.t, s.cy - s.L - s.t, s.cx + s.L + s.t, s.cy + s.L + s.t));
+    return { cells, cols, rows, at: (x, y) => cells[cy(y) * cols + cx(x)] };
   }
+
+  // 彈珠互撞用的雜湊網格
+  const HASH_SIZE = 1 << 16, HASH_MASK = HASH_SIZE - 1;
+  const hashHead = new Int32Array(HASH_SIZE).fill(-1);
+  let hashNext = new Int32Array(1024), hashCX = new Int32Array(1024), hashCY = new Int32Array(1024);
+  const NB_X = [0, 1, -1, 0, 1], NB_Y = [0, 0, 1, 1, 1];
+  const hashOf = (x, y) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) & HASH_MASK;
 
   // ---------- 碰撞 ----------
   let qx = 0, qy = 0;
@@ -424,9 +446,10 @@
       const n = balls.length;
       // 彈珠尺寸：有指定就用指定值，否則依球數自動決定
       this.autoRadius = autoRadius(n);
-      this.radius = radius > 0 ? Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, +radius)) : this.autoRadius;
+      this.maxRadius = maxRadiusFor(n);
+      this.radius = radius > 0 ? Math.max(MIN_RADIUS, Math.min(this.maxRadius, +radius)) : this.autoRadius;
       this.track = buildTrack(makeRng('track:' + this.seed), this.radius, n);
-      this.buckets = buildBuckets(this.track);
+      this.grid = buildGrid(this.track);
       this.rng = makeRng('sim:' + this.seed);
       this.simTime = 0;
 
@@ -506,8 +529,7 @@
         else if (m.x > W - r) { m.x = W - r; if (m.vx > 0) m.vx = -m.vx * 0.4; }
         if (m.y < r) { m.y = r; if (m.vy < 0) m.vy = 0; }
 
-        const bi = Math.max(0, Math.min(this.buckets.length - 1, Math.floor(m.y / BUCKET)));
-        const b = this.buckets[bi];
+        const b = this.grid.at(m.x, m.y);
 
         for (const s of b.segs) {
           if (s.gate && this.gateOpen) continue;
@@ -556,14 +578,29 @@
         if (this.gateOpen) this.teleport(m);
       }
 
-      // 彈珠互撞（依 y 排序後掃描）
-      act.sort((a, b) => a.y - b.y);
-      for (let i = 0; i < act.length; i++) {
-        const a = act[i];
-        for (let j = i + 1; j < act.length; j++) {
+      // 彈珠互撞（雜湊網格，只檢查相鄰格）
+      const n = act.length;
+      if (hashNext.length < n) {
+        const sz = Math.max(n, hashNext.length * 2);
+        hashNext = new Int32Array(sz); hashCX = new Int32Array(sz); hashCY = new Int32Array(sz);
+      }
+      const cs = 2 * this.radius;
+      for (let i = 0; i < n; i++) {
+        const m = act[i];
+        const gx = Math.floor(m.x / cs), gy = Math.floor(m.y / cs);
+        hashCX[i] = gx; hashCY[i] = gy;
+        const h = hashOf(gx, gy);
+        hashNext[i] = hashHead[h]; hashHead[h] = i;
+      }
+      for (let i = 0; i < n; i++) {
+        const a = act[i], gx = hashCX[i], gy = hashCY[i];
+        // 半鄰域：同格 + 右、左下、下、右下，每對只檢查一次
+        for (let q = 0; q < 5; q++) {
+          const tx = gx + NB_X[q], ty = gy + NB_Y[q];
+          for (let j = hashHead[hashOf(tx, ty)]; j !== -1; j = hashNext[j]) {
+          if (hashCX[j] !== tx || hashCY[j] !== ty || (q === 0 && j <= i)) continue;
           const c = act[j];
           const min = a.r + c.r;
-          if (c.y - a.y > min) break;
           const dx = c.x - a.x, dy = c.y - a.y;
           const d2 = dx * dx + dy * dy;
           if (d2 >= min * min || d2 < 1e-9) continue;
@@ -575,8 +612,10 @@
             const jn = -(1 + E_MARBLE) * rv / 2;
             a.vx -= jn * nx; a.vy -= jn * ny; c.vx += jn * nx; c.vy += jn * ny;
           }
+          }
         }
       }
+      for (let i = 0; i < n; i++) hashHead[hashOf(hashCX[i], hashCY[i])] = -1;
 
       // 終點判定
       if (this.state === 'running') {
@@ -643,7 +682,7 @@
     }
   }
 
-  const api = { Race, WIDTH, STEP, MAX_BALLS, MIN_RADIUS, MAX_RADIUS, autoRadius, randomSeed, makeRng };
+  const api = { Race, WIDTH, STEP, MAX_BALLS, MIN_RADIUS, MAX_RADIUS, autoRadius, maxRadiusFor, randomSeed, makeRng };
   global.MarbleEngine = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

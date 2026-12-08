@@ -129,7 +129,9 @@
       el.size.value = r;
       el.sizeVal.textContent = `自動（${r}）`;
     } else {
-      el.sizeVal.textContent = String(parseFloat(el.size.value));
+      const want = parseFloat(el.size.value);
+      const max = E.maxRadiusFor(totalBalls(parseEntries()));
+      el.sizeVal.textContent = want > max ? `${want}（球太多，實際 ${max}）` : String(want);
     }
     el.btnSizeAuto.classList.toggle('on', sizeAuto);
   }
@@ -195,8 +197,10 @@
       const got = pick(race.finishOrder, W);
       if (got.length >= W) winners = got;
     } else {
-      const rest = pick(race.active.slice().sort((a, b) => a.y - b.y), Infinity);
-      if (rest.length <= W) {
+      const activeIds = new Set();
+      for (const m of race.active) { activeIds.add(m.id); if (activeIds.size > W) break; }
+      const rest = activeIds.size <= W ? pick(race.active.slice().sort((a, b) => a.y - b.y), Infinity) : [];
+      if (activeIds.size <= W) {
         const ids = new Set(rest.map(m => m.id));
         const fill = pick(race.finishOrder.slice().reverse().filter(m => !ids.has(m.id)), W - rest.length);
         winners = rest.concat(fill);
@@ -459,17 +463,21 @@
     // 已完賽彈珠排在終點下方
     const cell = race.radius * 2 + 4;
     const perRow = Math.floor((W - 20) / cell);
-    for (const m of race.finishOrder) {
-      const i = m.rank - 1;
-      drawMarble(m, 10 + cell / 2 + (i % perRow) * cell, T.finishY + 30 + Math.floor(i / perRow) * cell);
+    const trayY0 = T.finishY + 30;
+    const firstRow = Math.max(0, Math.floor((top - trayY0) / cell));
+    const lastRow = Math.floor((bot - trayY0) / cell);
+    const fo = race.finishOrder;
+    for (let i = firstRow * perRow; i < fo.length && i < (lastRow + 1) * perRow; i++) {
+      drawMarble(fo[i], 10 + cell / 2 + (i % perRow) * cell, trayY0 + Math.floor(i / perRow) * cell);
     }
 
     // 比賽中彈珠
     const labelAll = race.marbles.length <= 30;
-    const ranking = race.active.slice().sort((a, b) => b.y - a.y);
-    const top3 = new Set(), ids = new Set();
-    for (const m of ranking) { if (ids.has(m.id)) continue; ids.add(m.id); top3.add(m); if (top3.size >= 3) break; }
-    for (const m of race.active) if (inView(m.y - 20, m.y + 20)) drawMarble(m, m.x, m.y);
+    // 每人最前面的一顆，取前三名標名字
+    const lead = new Map();
+    for (const m of race.active) { const b = lead.get(m.id); if (!b || m.y > b.y) lead.set(m.id, m); }
+    const top3 = new Set(Array.from(lead.values()).sort((a, b) => b.y - a.y).slice(0, 3));
+    for (const m of race.active) if (m.y > top - 20 && m.y < bot + 20) drawMarble(m, m.x, m.y);
     ctx.font = 'bold 10px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
@@ -513,14 +521,32 @@
     ctx.textAlign = 'left';
   }
 
+  // 預先畫好每種顏色的彈珠小圖，重複貼上（數千顆球時效能差很多）
+  const sprites = new Map();
+  let spriteRes = 0;
+  function spriteFor(m) {
+    const res = Math.max(4, Math.ceil(m.r * view.scale * dpr * 2) + 2);
+    if (res !== spriteRes) { sprites.clear(); spriteRes = res; }
+    let c = sprites.get(m.color);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = c.height = res;
+      const g2 = c.getContext('2d');
+      const R = res / 2 - 1;
+      const g = g2.createRadialGradient(res / 2 - R * 0.35, res / 2 - R * 0.4, R * 0.1, res / 2, res / 2, R);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.28, m.color);
+      g.addColorStop(1, m.dark);
+      g2.fillStyle = g;
+      g2.beginPath(); g2.arc(res / 2, res / 2, R, 0, Math.PI * 2); g2.fill();
+      sprites.set(m.color, c);
+    }
+    return c;
+  }
   function drawMarble(m, x, y) {
-    const r = m.r;
-    const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.28, m.color);
-    g.addColorStop(1, m.dark);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    const img = spriteFor(m);
+    const k = m.r * (spriteRes / (spriteRes - 2));
+    ctx.drawImage(img, x - k, y - k, k * 2, k * 2);
   }
 
   function drawMinimap(cw, ch, mapW) {
@@ -553,7 +579,7 @@
     }
     for (const m of race.active) {
       ctx.fillStyle = m.color;
-      ctx.beginPath(); ctx.arc(m.x, m.y, 1.6 / ms, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(m.x - 1.4 / ms, m.y - 1.4 / ms, 2.8 / ms, 2.8 / ms);
     }
     ctx.strokeStyle = 'rgba(255,255,255,0.7)';
     ctx.lineWidth = 1.5 / ms;
@@ -569,7 +595,12 @@
       const prev = race.state;
       acc += dt * speed;
       let n = 0;
-      while (acc >= E.STEP && n < 16) { race.step(); acc -= E.STEP; n++; }
+      // 每幀最多花約 22ms 計算物理；球很多時會自動放慢，避免畫面卡住
+      const budget = performance.now() + 22;
+      while (acc >= E.STEP && n < 16) {
+        race.step(); acc -= E.STEP; n++;
+        if (performance.now() > budget) { acc = Math.min(acc, E.STEP); break; }
+      }
       if (n >= 16) acc = 0;
       if (prev === 'countdown' && race.state === 'running') goUntil = t + 700;
       if (prev !== race.state) updateStartLabel();
