@@ -12,7 +12,17 @@
   const SUBSTEPS = 10;        // 每步子步數（避免穿透）
   const MAX_SPEED = 1000;
   const FRICTION = 0.04;
-  const E_MARBLE = 0.6;       // 彈珠互撞恢復係數
+  // 碰撞彈性（恢復係數，0 = 完全不彈、1 = 完全彈回）— 要調整彈跳感就改這裡
+  const BOUNCE = {
+    marble: 0.45,   // 彈珠互撞
+    wall: 0.3,      // 左右牆
+    ramp: 0.3,      // 坡道、壁架、漏斗
+    peg: 0.38,      // 釘子
+    spinner: 0.38,  // 風車葉片
+    bumper: 0.75,   // 彈跳器
+    bumperKick: 190 // 彈跳器最少彈出速度
+  };
+  const E_MARBLE = BOUNCE.marble;
   const CELL = 40;            // 障礙物空間網格大小
   const PAD = 20;
   const GRID_X0 = -80;        // 網格涵蓋牆外一段距離（障礙可穿過邊界）
@@ -73,9 +83,9 @@
     const W = WIDTH, r = radius;
     const segs = [], pegs = [], spinners = [], sections = [];
     const seg = (x1, y1, x2, y2, extra) =>
-      segs.push(Object.assign({ x1, y1, x2, y2, t: 3, e: 0.4 }, extra));
+      segs.push(Object.assign({ x1, y1, x2, y2, t: 3, e: BOUNCE.ramp }, extra));
     const peg = (x, y, pr, extra) =>
-      pegs.push(Object.assign({ x, y, r: pr, e: 0.5, hit: -99 }, extra));
+      pegs.push(Object.assign({ x, y, r: pr, e: BOUNCE.peg, hit: -99 }, extra));
 
     // 起跑區：彈珠排在閘門上方
     const cell = 2 * r + 4;
@@ -150,7 +160,7 @@
     function addSpinner(cx, cy, L, dir) {
       const sign = dir ? Math.sign(dir) : (rng() < 0.5 ? -1 : 1);
       const omega = (1.4 + rng() * 1.8) * sign;
-      spinners.push({ cx, cy, L, angle: rng() * Math.PI, omega, t: 5, e: 0.5, x1: 0, y1: 0, x2: 0, y2: 0 });
+      spinners.push({ cx, cy, L, angle: rng() * Math.PI, omega, t: 5, e: BOUNCE.spinner, x1: 0, y1: 0, x2: 0, y2: 0 });
       peg(cx, cy, 7, { hub: true });
     }
 
@@ -189,7 +199,7 @@
           for (let tries = 0; tries < 6; tries++) {
             const br = 16 + rng() * 8;
             const bx = slot * (j + 0.5) + (rng() - 0.5) * 20, by = y + (rng() - 0.5) * 16;
-            if (circleOk(bx, by, br)) { peg(bx, by, br, { e: 0.95, bumper: true }); break; }
+            if (circleOk(bx, by, br)) { peg(bx, by, br, { e: BOUNCE.bumper, bumper: true }); break; }
           }
         }
         // 半嵌在牆裡的彈跳器
@@ -198,7 +208,7 @@
             if (rng() < 0.75) {
               const br = 16 + rng() * 10;
               const bx = wallX(side, br), by = y + (rng() - 0.5) * 20;
-              if (circleOk(bx, by, br)) peg(bx, by, br, { e: 0.95, bumper: true });
+              if (circleOk(bx, by, br)) peg(bx, by, br, { e: BOUNCE.bumper, bumper: true });
             }
           }
         }
@@ -484,7 +494,8 @@
     }
 
     step() {
-      if (this.state === 'finished') return;
+      // 按下開始前完全靜止：預覽等多久都不影響結果（可重現）
+      if (this.state === 'finished' || this.state === 'ready') return;
       if (this.state === 'countdown' && --this.countdown <= 0) {
         this.state = 'running';
         this.gateOpen = true;
@@ -506,6 +517,8 @@
       const act = this.active;
       this.simTime += dt;
       const t = this.simTime;
+      // 閘門打開前彈珠排在起跑格上不動（避免大量球互相擠壓、擠穿閘門）
+      if (!this.gateOpen) return;
       for (const m of act) {
         m.vy += GRAVITY * dt;
         for (const g of T.waves) {
@@ -525,8 +538,8 @@
 
       for (const m of act) {
         const r = m.r;
-        if (m.x < r) { m.x = r; if (m.vx < 0) m.vx = -m.vx * 0.4; }
-        else if (m.x > W - r) { m.x = W - r; if (m.vx > 0) m.vx = -m.vx * 0.4; }
+        if (m.x < r) { m.x = r; if (m.vx < 0) m.vx = -m.vx * BOUNCE.wall; }
+        else if (m.x > W - r) { m.x = W - r; if (m.vx > 0) m.vx = -m.vx * BOUNCE.wall; }
         if (m.y < r) { m.y = r; if (m.vy < 0) m.vy = 0; }
 
         const b = this.grid.at(m.x, m.y);
@@ -545,7 +558,7 @@
                 closest(m.x, m.y, s.x1, s.y1, s.x2, s.y2);
                 m.x = qx + nx * (r + s.t); m.y = qy + ny * (r + s.t);
                 const vn = m.vx * nx + m.vy * ny;
-                if (vn < 0) { m.vx -= 1.5 * vn * nx; m.vy -= 1.5 * vn * ny; }
+                if (vn < 0) { m.vx -= (1 + BOUNCE.ramp) * vn * nx; m.vy -= (1 + BOUNCE.ramp) * vn * ny; }
                 continue;
               }
             }
@@ -571,7 +584,7 @@
         for (const p of b.pegs) {
           const h = hitCircle(m, p.x, p.y, p.r, p.e);
           if (h && p.bumper && h.out >= 0) {
-            if (h.out < 260) { m.vx += h.nx * (260 - h.out); m.vy += h.ny * (260 - h.out); }
+            if (h.out < BOUNCE.bumperKick) { m.vx += h.nx * (BOUNCE.bumperKick - h.out); m.vy += h.ny * (BOUNCE.bumperKick - h.out); }
             p.hit = this.steps;
           }
         }
@@ -616,6 +629,12 @@
         }
       }
       for (let i = 0; i < n; i++) hashHead[hashOf(hashCX[i], hashCY[i])] = -1;
+
+      // 閘門打開前是硬性地板：球再怎麼被上方壓住也不會穿過去
+      if (!this.gateOpen) {
+        const lim = T.gateY - 4 - this.radius;
+        for (const m of act) if (m.y > lim) { m.y = lim; if (m.vy > 0) m.vy = 0; }
+      }
 
       // 終點判定
       if (this.state === 'running') {
